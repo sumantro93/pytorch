@@ -413,6 +413,62 @@ class RecompileUxTests(torch._dynamo.test_case.TestCase):
 
         self.assertEqual(res, inp + 3)
 
+    @torch._dynamo.config.patch(recompile_limit=2)
+    def test_super_constant_attr_recompile_hint(self):
+        class Base:
+            scale = 1
+
+        class Child(Base):
+            def run(self, x):
+                return x * super().scale
+
+        def fn(obj, x):
+            return obj.run(x)
+
+        reasons = []
+        cnt = torch._dynamo.testing.CompileCounter()
+        compiled = torch._dynamo.optimize(
+            cnt, guard_fail_fn=lambda failure: reasons.append(failure.reason)
+        )(fn)
+        obj = Child()
+        x = torch.randn(2)
+        compiled(obj, x)
+        Base.scale = 2
+        self.assertEqual(compiled(obj, x), fn(obj, x))
+        self.assertEqual(cnt.frame_count, 2)
+
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("type(obj).__mro__[1].scale == 1", reasons[0])
+        self.assertIn(
+            "(HINT: Dynamo read the constant 'scale' through super() while tracing and specialized the compiled code on its value. Changing the guarded class attribute, for example by assigning 'scale' on the class that defines it, recompiles.)",
+            reasons[0],
+        )
+
+    def test_super_constant_attr_recompile_hint_str_subclass_name(self):
+        class Name(str):
+            __slots__ = ()
+
+            def __repr__(self):
+                raise RuntimeError("user __repr__ must not run while tracing")
+
+        class Base:
+            scale = 2
+
+        class Child(Base):
+            def run(self, x):
+                # Dynamo cannot trace a zero-arg super() call outside an
+                # attribute load on 3.12+.
+                return x * getattr(super(Child, self), Name("scale"))  # noqa: UP008
+
+        def fn(obj, x):
+            return obj.run(x)
+
+        obj = Child()
+        x = torch.randn(2)
+        self.assertEqual(
+            torch.compile(fn, backend="eager", fullgraph=True)(obj, x), fn(obj, x)
+        )
+
 
 class RecompileLimitKwargTests(torch._dynamo.test_case.TestCase):
     @staticmethod

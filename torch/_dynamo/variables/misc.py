@@ -259,7 +259,17 @@ class SuperVariable(VariableTracker):
         if not variables.ConstantVariable.is_literal(value):
             return GetAttrVariable(self, name, py_type=type(value))
         if source:
-            install_guard(source.make_guard(GuardBuilder.CONSTANT_MATCH))
+            # str.__repr__ so a str-subclass name cannot run user __repr__.
+            attr = str.__repr__(name)
+            install_guard(
+                source.make_guard(GuardBuilder.CONSTANT_MATCH),
+                recompile_hint=(
+                    f"Dynamo read the constant {attr} through super() while "
+                    "tracing and specialized the compiled code on its value. "
+                    "Changing the guarded class attribute, for example by "
+                    f"assigning {attr} on the class that defines it, recompiles."
+                ),
+            )
         return variables.ConstantVariable.create(value, source=source)
 
     def call_method(
