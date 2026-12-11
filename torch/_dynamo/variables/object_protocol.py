@@ -2497,6 +2497,14 @@ def guard_mro_absent(
     guards_context = tx.output.tracing_context.guards_context
     if guards_context.skip_install or is_from_skip_guard_source(klass_source):
         return
+    # Read the name through type's getset so a metaclass __name__ hook cannot
+    # run user code while building the hint.
+    cls_name = type.__dict__["__name__"].__get__(klass)
+    hint = (
+        f"Dynamo looked up {name!r} on {cls_name} while tracing and relied on "
+        f"this class in its MRO not defining {name!r}. Defining {name!r} here "
+        "would change what the lookup finds and recompiles."
+    )
     for idx in range(stop):
         absent_key = (id(klass), idx, name)
         if absent_key in tx.output.guarded_mro_absent_keys:
@@ -2504,7 +2512,8 @@ def guard_mro_absent(
         install_guard(
             TypeDictSource(_mro_entry_source(klass, klass_source, idx)).make_guard(
                 partial(GuardBuilder.DICT_NOT_CONTAINS, key=name)
-            )
+            ),
+            recompile_hint=hint,
         )
         tx.output.guarded_mro_absent_keys.add(absent_key)
 
