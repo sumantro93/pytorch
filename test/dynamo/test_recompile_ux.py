@@ -413,6 +413,63 @@ class RecompileUxTests(torch._dynamo.test_case.TestCase):
 
         self.assertEqual(res, inp + 3)
 
+    @torch._dynamo.config.patch(recompile_limit=2)
+    def test_list_builtin_length_recompile_hint(self):
+        class Seq:
+            def __init__(self, n):
+                self.n = n
+
+            def __len__(self):
+                return self.n
+
+            def __getitem__(self, i):
+                if i >= self.n:
+                    raise IndexError(i)
+                return i
+
+        def fn(seq, x):
+            return x + len(list(seq))
+
+        reasons = []
+        cnt = torch._dynamo.testing.CompileCounter()
+        compiled = torch._dynamo.optimize(
+            cnt, guard_fail_fn=lambda failure: reasons.append(failure.reason)
+        )(fn)
+        x = torch.randn(2)
+        compiled(Seq(2), x)
+        self.assertEqual(compiled(Seq(3), x), fn(Seq(3), x))
+        self.assertEqual(cnt.frame_count, 2)
+
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("len(seq) == 2", reasons[0])
+        self.assertIn(
+            "(HINT: Dynamo unrolled list() over this object while tracing, so the compiled code depends on its type and length. An object of a different type or length recompiles.)",
+            reasons[0],
+        )
+
+    @torch._dynamo.config.patch(recompile_limit=2)
+    def test_list_builtin_type_recompile_hint(self):
+        def fn(seq, x):
+            return x + len(list(seq))
+
+        reasons = []
+        cnt = torch._dynamo.testing.CompileCounter()
+        compiled = torch._dynamo.optimize(
+            cnt, guard_fail_fn=lambda failure: reasons.append(failure.reason)
+        )(fn)
+        x = torch.randn(2)
+        compiled(torch.ones(2), x)
+        same_len = [torch.ones(()), torch.ones(())]
+        self.assertEqual(compiled(same_len, x), fn(same_len, x))
+        self.assertEqual(cnt.frame_count, 2)
+
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("___check_type_id(seq", reasons[0])
+        self.assertIn(
+            "(HINT: Dynamo unrolled list() over this object while tracing, so the compiled code depends on its type and length. An object of a different type or length recompiles.)",
+            reasons[0],
+        )
+
 
 class RecompileLimitKwargTests(torch._dynamo.test_case.TestCase):
     @staticmethod

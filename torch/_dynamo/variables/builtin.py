@@ -3684,7 +3684,14 @@ class ListBuiltinVariable(TypeVariable):
                 ):
                     # Iterables need not be Sized. Unsized user-defined objects
                     # are guarded through the state read while tracing iteration.
-                    install_guard(obj.source.make_guard(GuardBuilder.SEQUENCE_LENGTH))
+                    install_guard(
+                        obj.source.make_guard(GuardBuilder.SEQUENCE_LENGTH),
+                        recompile_hint=(
+                            "Dynamo unrolled list() over this object while tracing, "
+                            "so the compiled code depends on its type and length. An "
+                            "object of a different type or length recompiles."
+                        ),
+                    )
 
         lst = ListVariable([], mutation_type=ValueMutationNew())
         lst.call_method(tx, "extend", [args[0]], {})
