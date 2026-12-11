@@ -945,7 +945,12 @@ class TensorVariable(VariableTracker):
             install_guard(
                 self.source.make_guard(
                     functools.partial(GuardBuilder.HASATTR, attr=name)
-                )
+                ),
+                recompile_hint=(
+                    f"Dynamo evaluated hasattr() for {name!r} on this tensor while "
+                    "tracing and used the answer as a constant. Adding "
+                    f"{name!r} to the tensor or its class recompiles."
+                ),
             )
 
         return VariableTracker.build(tx, ret_val)

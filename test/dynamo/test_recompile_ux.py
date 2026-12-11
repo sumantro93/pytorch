@@ -413,6 +413,27 @@ class RecompileUxTests(torch._dynamo.test_case.TestCase):
 
         self.assertEqual(res, inp + 3)
 
+    @torch._dynamo.config.patch(recompile_limit=2)
+    def test_tensor_hasattr_recompile_hint(self):
+        def fn(x):
+            return x + 1 if hasattr(x, "tag") else x - 1
+
+        reasons = []
+        compiled = torch._dynamo.optimize(
+            "eager", guard_fail_fn=lambda failure: reasons.append(failure.reason)
+        )(fn)
+        x = torch.randn(2)
+        compiled(x)
+        x.tag = "seen"
+        self.assertEqual(compiled(x), fn(x))
+
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("not hasattr(x, 'tag')", reasons[0])
+        self.assertIn(
+            "(HINT: Dynamo evaluated hasattr() for 'tag' on this tensor while tracing and used the answer as a constant. Adding 'tag' to the tensor or its class recompiles.)",
+            reasons[0],
+        )
+
 
 class RecompileLimitKwargTests(torch._dynamo.test_case.TestCase):
     @staticmethod
