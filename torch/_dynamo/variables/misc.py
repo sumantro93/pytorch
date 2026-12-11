@@ -826,7 +826,13 @@ class AutogradFunctionVariable(VariableTracker):
         install_guard(
             self.fn_cls_source.make_guard(
                 functools.partial(GuardBuilder.HASATTR, attr=name)
-            )
+            ),
+            recompile_hint=(
+                f"Dynamo evaluated hasattr() for {name!r} on autograd.Function "
+                f"{self.fn_cls.__name__} while tracing and used the answer as "
+                f"a constant. Adding {name!r} to the class or one of its bases "
+                "recompiles."
+            ),
         )
         return variables.ConstantVariable.create(hasattr(self.fn_cls, name))
 

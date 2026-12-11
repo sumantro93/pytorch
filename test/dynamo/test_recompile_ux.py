@@ -413,6 +413,38 @@ class RecompileUxTests(torch._dynamo.test_case.TestCase):
 
         self.assertEqual(res, inp + 3)
 
+    @torch._dynamo.config.patch(recompile_limit=2)
+    def test_autograd_function_hasattr_recompile_hint(self):
+        class Double(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, x):
+                return x * 2
+
+            @staticmethod
+            def backward(ctx, grad):
+                return grad * 2
+
+        def fn(x):
+            return x + 1 if hasattr(Double, "fused") else x - 1
+
+        reasons = []
+        cnt = torch._dynamo.testing.CompileCounter()
+        compiled = torch._dynamo.optimize(
+            cnt, guard_fail_fn=lambda failure: reasons.append(failure.reason)
+        )(fn)
+        x = torch.randn(2)
+        compiled(x)
+        Double.fused = True
+        self.assertEqual(compiled(x), fn(x))
+        self.assertEqual(cnt.frame_count, 2)
+
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("not hasattr(", reasons[0])
+        self.assertIn(
+            "(HINT: Dynamo evaluated hasattr() for 'fused' on autograd.Function Double while tracing and used the answer as a constant. Adding 'fused' to the class or one of its bases recompiles.)",
+            reasons[0],
+        )
+
 
 class RecompileLimitKwargTests(torch._dynamo.test_case.TestCase):
     @staticmethod
