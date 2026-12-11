@@ -413,6 +413,33 @@ class RecompileUxTests(torch._dynamo.test_case.TestCase):
 
         self.assertEqual(res, inp + 3)
 
+    @torch._dynamo.config.patch(recompile_limit=2)
+    def test_object_hasattr_false_recompile_hint(self):
+        class Holder:
+            pass
+
+        def fn(obj, x):
+            return x + 1 if hasattr(obj, "cache") else x - 1
+
+        reasons = []
+        cnt = torch._dynamo.testing.CompileCounter()
+        compiled = torch._dynamo.optimize(
+            cnt, guard_fail_fn=lambda failure: reasons.append(failure.reason)
+        )(fn)
+        obj = Holder()
+        x = torch.randn(2)
+        compiled(obj, x)
+        obj.cache = {}
+        self.assertEqual(compiled(obj, x), fn(obj, x))
+        self.assertEqual(cnt.frame_count, 2)
+
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("not hasattr(obj, 'cache')", reasons[0])
+        self.assertIn(
+            "(HINT: Dynamo found no attribute 'cache' on this object while tracing and compiled the code assuming it stays absent. Passing an object that has 'cache', or adding it to the object, its class, or a base class, recompiles.)",
+            reasons[0],
+        )
+
 
 class RecompileLimitKwargTests(torch._dynamo.test_case.TestCase):
     @staticmethod

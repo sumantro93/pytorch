@@ -2972,7 +2972,13 @@ def generic_hasattr_str(
             install_guard(
                 obj.source.make_guard(
                     functools.partial(GuardBuilder.HASATTR, attr=name)
-                )
+                ),
+                recompile_hint=(
+                    f"Dynamo found no attribute {name!r} on this object while "
+                    "tracing and compiled the code assuming it stays absent. "
+                    f"Passing an object that has {name!r}, or adding it to the "
+                    "object, its class, or a base class, recompiles."
+                ),
             )
         return False
     except NotImplementedError:
