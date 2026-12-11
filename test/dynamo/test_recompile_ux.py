@@ -413,6 +413,64 @@ class RecompileUxTests(torch._dynamo.test_case.TestCase):
 
         self.assertEqual(res, inp + 3)
 
+    @torch._dynamo.config.patch(recompile_limit=2)
+    def test_constant_fold_call_recompile_hint(self):
+        def fn(x):
+            if torch.__future__.get_overwrite_module_params_on_conversion():
+                return x + 1
+            return x - 1
+
+        reasons = []
+        cnt = torch._dynamo.testing.CompileCounter()
+        compiled = torch._dynamo.optimize(
+            cnt, guard_fail_fn=lambda failure: reasons.append(failure.reason)
+        )(fn)
+        x = torch.randn(2)
+        compiled(x)
+        torch.__future__.set_overwrite_module_params_on_conversion(True)
+        try:
+            self.assertEqual(compiled(x), fn(x))
+            self.assertEqual(cnt.frame_count, 2)
+        finally:
+            torch.__future__.set_overwrite_module_params_on_conversion(False)
+
+        self.assertEqual(len(reasons), 1)
+        self.assertIn(
+            "get_overwrite_module_params_on_conversion() == False", reasons[0]
+        )
+        self.assertIn(
+            "(HINT: Dynamo called get_overwrite_module_params_on_conversion() while tracing and used its result as a constant. A later call where it returns a different value, for example after the current device or the global state it reads changes, recompiles.)",
+            reasons[0],
+        )
+
+    @torch._dynamo.config.patch(recompile_limit=2)
+    def test_constant_fold_builtin_call_recompile_hint(self):
+        def fn(n):
+            if torch._C._functorch.get_dynamic_layer_stack_depth() > 0:
+                return torch.ones(1) * n
+            return torch.zeros(1) * n
+
+        reasons = []
+        cnt = torch._dynamo.testing.CompileCounter()
+        compiled = torch._dynamo.optimize(
+            cnt, guard_fail_fn=lambda failure: reasons.append(failure.reason)
+        )(fn)
+        compiled(2)
+        x = torch.ones(2)
+        # functionalize pushes a dynamic layer that Dynamo can trace under, so
+        # the guard failure leads to a real recompile.
+        self.assertEqual(
+            torch.func.functionalize(lambda z: z + compiled(2))(x),
+            torch.func.functionalize(lambda z: z + fn(2))(x),
+        )
+        self.assertEqual(cnt.frame_count, 2)
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("get_dynamic_layer_stack_depth() == 0", reasons[0])
+        self.assertIn(
+            "(HINT: Dynamo called get_dynamic_layer_stack_depth() while tracing",
+            reasons[0],
+        )
+
 
 class RecompileLimitKwargTests(torch._dynamo.test_case.TestCase):
     @staticmethod

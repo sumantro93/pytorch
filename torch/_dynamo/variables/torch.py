@@ -3939,7 +3939,15 @@ class TorchInGraphFunctionVariable(BaseTorchVariable):
                         "Expected source to be set for constant fold function needing guards"
                     )
                 source = CallFunctionNoArgsSource(self.source)
-                install_guard(source.make_guard(GuardBuilder.EQUALS_MATCH))
+                install_guard(
+                    source.make_guard(GuardBuilder.EQUALS_MATCH),
+                    recompile_hint=(
+                        f"Dynamo called {self.value.__name__}() while tracing and "
+                        "used its result as a constant. A later call where it returns "
+                        "a different value, for example after the current device or "
+                        "the global state it reads changes, recompiles."
+                    ),
+                )
             # constant fold
             try:
                 return VariableTracker.build(
